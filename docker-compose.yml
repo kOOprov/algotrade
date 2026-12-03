@@ -1,0 +1,17 @@
+# Альтернатива установке PostgreSQL на Windows: база в Docker Desktop.
+#   docker compose up -d
+# PG_DSN в .env: postgresql://algotrade:algotrade@127.0.0.1:5432/algotrade
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: algotrade
+      POSTGRES_PASSWORD: algotrade   # смените, если порт доступен не только с этого компьютера
+      POSTGRES_DB: algotrade
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:

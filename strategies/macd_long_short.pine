@@ -1,0 +1,16 @@
+//@version=5
+// Разворотная система по MACD: всегда в рынке — в лонге или в шорте.
+strategy("MACD лонг/шорт", overlay=false, default_qty_type=strategy.percent_of_equity, default_qty_value=100, commission_value=0.1)
+
+fastLen = input.int(12, "Быстрая")
+slowLen = input.int(26, "Медленная")
+sigLen  = input.int(9, "Сигнальная")
+
+[macdLine, signalLine, hist] = ta.macd(close, fastLen, slowLen, sigLen)
+plot(macdLine, "MACD", color=color.blue)
+plot(signalLine, "Сигнал", color=color.orange)
+
+if ta.crossover(macdLine, signalLine)
+    strategy.entry("Long", strategy.long)
+else if ta.crossunder(macdLine, signalLine)
+    strategy.entry("Short", strategy.short)

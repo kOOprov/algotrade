@@ -1,0 +1,19 @@
+//@version=5
+// Покупка после выхода RSI из перепроданности, стоп-лосс в процентах от цены входа.
+strategy("RSI: возврат к среднему", overlay=true, default_qty_type=strategy.percent_of_equity, default_qty_value=100, commission_value=0.1)
+
+length     = input.int(14, "Период RSI")
+oversold   = input.int(30, "Перепроданность")
+overbought = input.int(70, "Перекупленность")
+stopPct    = input.float(3.0, "Стоп, %")
+
+r = ta.rsi(close, length)
+
+if ta.crossover(r, oversold) and strategy.position_size == 0
+    strategy.entry("Long", strategy.long)
+
+if strategy.position_size > 0
+    strategy.exit("Стоп", "Long", stop=strategy.position_avg_price * (1 - stopPct / 100))
+
+if ta.crossunder(r, overbought)
+    strategy.close("Long")

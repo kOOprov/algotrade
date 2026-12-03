@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Алготрейдинг · T-Invest</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css?v=12">
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+<header>
+  <div class="logo"><i></i>Алготрейдинг</div>
+  <button class="btn primary" id="addBtn">＋ Добавить активы</button>
+  <button class="btn" id="collectBtn" title="Сбор данных, догрузка истории и роботы">Сбор данных и роботы</button>
+  <button class="btn" id="settingsBtn" title="Таймфреймы, глубина истории, интервалы проверок и догрузки">⚙ Настройки</button>
+  <span id="status"><i></i><span>подключение…</span></span>
+</header>
+
+<aside>
+  <div class="side-top">
+    <div class="search">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="filter" placeholder="Поиск в списке" autocomplete="off">
+      <select id="sort" title="Сортировка">
+        <option value="group">По источникам</option>
+        <option value="gain">Рост ↓</option>
+        <option value="loss">Падение ↑</option>
+        <option value="name">А → Я</option>
+      </select>
+    </div>
+    <div class="tabs" id="tabs"></div>
+  </div>
+  <div id="list"></div>
+</aside>
+
+<main>
+  <div class="toolbar">
+    <span id="titleAv"></span>
+    <span id="title">—</span>
+    <span id="price"></span>
+    <span id="meta"></span>
+    <div class="tf" id="tf"></div>
+    <button class="btn sm" id="indBtn">ƒx Индикаторы</button>
+    <button class="btn sm" id="stratBtn">⚡ Стратегии</button>
+  </div>
+  <div class="subbar">
+    <span id="hist"></span>
+    <span id="collect"></span>
+    <button class="btn sm" id="all" hidden></button>
+    <div id="indChips"></div>
+  </div>
+  <div class="charts">
+    <div id="chart"><div id="empty">Ждём котировки…</div></div>
+    <div id="lower"></div>
+  </div>
+  <section id="strat">
+    <div class="strat-left">
+      <div class="strat-bar">
+        <select id="stratList" title="Сохранённые стратегии"></select>
+        <div class="seg" id="langSeg"><button data-lang="pine" class="on">Pine Script</button><button data-lang="python">Python</button></div>
+        <input type="text" id="stratName" placeholder="Название">
+        <button class="btn sm" id="stratSave" title="Сохранить в папку strategies/">Сохранить</button>
+        <button class="btn sm ghost" id="stratDel" title="Удалить">Удалить</button>
+        <button class="btn sm ghost" id="stratHelp" title="Что поддерживается">?</button>
+      </div>
+      <div class="editor"><div class="gutter" id="gutter">1</div><textarea id="code" spellcheck="false"></textarea></div>
+      <div class="strat-settings">
+        <label>Таймфрейм<select id="setTf"></select></label>
+        <label>Баров<input id="setBars" type="number" min="50" max="20000" step="50" value="2000"></label>
+        <label>Капитал<input id="setCapital" type="number" placeholder="из кода"></label>
+        <label>Комиссия, %<input id="setFee" type="number" step="0.01" placeholder="из кода"></label>
+        <label>Позиция, % капитала<input id="setQty" type="number" step="1" placeholder="из кода"></label>
+        <label>Шорты<input id="setShort" type="checkbox" checked></label>
+        <details id="paramsBox" hidden><summary>Параметры стратегии <b id="paramsCount"></b></summary><div id="params"></div></details>
+        <div class="strat-run"><button class="btn primary" id="runBt">▶ Бэктест</button><button class="btn" id="robotBt" title="Запускать сохранённую стратегию на каждой закрытой свече: сигналы, песочница или боевой счёт">🤖 Робот</button></div>
+      </div>
+    </div>
+    <div class="strat-right">
+      <div class="res-head">
+        <div class="res-title"><b id="resTitle">Результаты</b><span class="muted" id="resSub"></span></div>
+        <div class="seg" id="resTabs"><button data-tab="summary" class="on">Сводка</button><button data-tab="trades">Сделки</button></div>
+        <button class="btn sm ghost" id="resClear" title="Убрать сделки и линии стратегии с графика">Очистить график</button>
+      </div>
+      <div id="resBody"><div class="res-msg">Выберите стратегию и нажмите «Бэктест». Тест идёт на выбранном инструменте и таймфрейме (от 1 минуты).</div></div>
+    </div>
+  </section>
+</main>
+<footer id="logs"></footer>
+
+<div class="pop" id="indMenu"></div>
+<div class="pop" id="indEdit"></div>
+<div class="pop" id="helpPop" style="max-width:520px"></div>
+
+<dialog id="catalog">
+  <div class="cat">
+    <div class="dlg-head"><h2>Добавить активы</h2><button class="btn ghost close" data-close>Закрыть</button></div>
+    <div id="srcList"></div>
+    <div class="cat-body">
+      <div><b id="srcTitle"></b> <span id="srcNote"></span></div>
+      <div id="presets"></div>
+      <form class="cat-search" id="searchForm">
+        <input id="q" placeholder="Тикер или название: BTC, NVDA, Сбербанк" autocomplete="off">
+        <button class="btn" type="submit">Найти</button>
+      </form>
+      <div id="results"><div id="resInfo">Выберите источник слева, затем набор или поиск.</div></div>
+      <div class="cat-foot"><span id="resCount"></span><button class="btn primary" id="addAll" disabled>Добавить все</button></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="collectDlg">
+  <div class="coll">
+    <div class="dlg-head"><h2>Сбор данных и роботы</h2><span class="muted" id="collUpdated"></span><button class="btn ghost close" data-close>Закрыть</button></div>
+    <div class="coll-body">
+      <div class="svc" id="collServices"></div>
+      <h3>Роботы</h3>
+      <div id="collRobots"></div>
+      <h3>История в БД <span class="muted" id="collHint"></span></h3>
+      <div id="collCoverage"></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="settingsDlg">
+  <form class="sform" id="settingsForm" method="dialog">
+    <div class="dlg-head"><h2>Настройки</h2><span class="muted">применяются сразу, без перезапуска</span><button class="btn ghost close" type="button" data-close>Закрыть</button></div>
+    <div class="sform-body" id="setBody"><div class="muted">загрузка…</div></div>
+    <div class="sform-foot">
+      <span id="setMsg" class="muted"></span>
+      <button class="btn ghost" type="button" id="setDefaults">Всё по умолчанию</button>
+      <button class="btn primary" type="submit" id="setSave">Сохранить</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="robotDlg">
+  <form class="rform" id="robotForm" method="dialog">
+    <div class="dlg-head" style="margin:-14px -16px 4px"><h2>Новый робот</h2><button class="btn ghost close" type="button" data-close>Закрыть</button></div>
+    <div class="muted" id="robotWhat"></div>
+    <label>Название<input id="rName" type="text"></label>
+    <label>Размер позиции, лотов<input id="rLots" type="number" min="1" step="1" value="1"></label>
+    <label>Режим<select id="rMode">
+      <option value="signals">Только сигналы</option>
+      <option value="sandbox">Песочница T-Invest</option>
+      <option value="real">Боевой счёт (нужен ALLOW_REAL_TRADING=1)</option>
+    </select></label>
+    <label>Шорты<input id="rShort" type="checkbox"></label>
+    <label>Счёт (пусто — TINVEST_ACCOUNT_ID)<input id="rAccount" type="text"></label>
+    <div class="muted">Робот пересчитывает стратегию на каждой закрытой свече выбранного таймфрейма и приводит позицию к сигналу стратегии.</div>
+    <div class="actions"><span id="robotErr" class="bad-t"></span><button class="btn primary" type="submit">Создать</button></div>
+  </form>
+</dialog>
+
+<script src="/static/app.js?v=11"></script>
+<script src="/static/indicators.js?v=5"></script>
+<script src="/static/strategy.js?v=12"></script>
+<script src="/static/collect.js?v=2"></script>
+<script>boot();</script>
+</body>
+</html>

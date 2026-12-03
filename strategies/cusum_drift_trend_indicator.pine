@@ -1,0 +1,246 @@
+// This script is licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+// https://creativecommons.org/licenses/by-nc-sa/4.0/
+// © QuantAlgo
+// Modified version: added Range (sideways) regime detection. Original logic by QuantAlgo.
+
+//@version=6
+indicator("CUSUM Drift Trend + Range (mod)", overlay = true)
+
+//              ╔════════════════════════════════╗              //
+//              ║      USER-DEFINED SETTINGS     ║              //
+//              ╚════════════════════════════════╝              //
+
+var string cusum_settings  = "════════ CUSUM Settings ════════"
+var string range_settings  = "════════ Range Settings ════════"
+var string visual_settings = "════════ Visualization Settings ════════"
+
+tooltip_preset       = "Select a predefined configuration for different trading styles and timeframes. Fast Response and Smooth Trend set the Volatility Length, Drift Allowance, and Decision Threshold, overriding those inputs below. Source, Range and all visualization inputs keep their manual values."
+tooltip_preset_det   = "Default: Uses the manual settings below, with the Volatility Length, Drift Allowance, and Decision Threshold adjustable directly. Suited to swing trading on 1H to daily charts.\n\nFast Response (Length 14, Allowance 0.15, Threshold 2.5): Shortens the volatility window and lowers the allowance and threshold, so trend changes confirm after less accumulated evidence and the trend reacts sooner. Suited to intraday trading on 5min to 1H charts.\n\nSmooth Trend (Length 40, Allowance 0.3, Threshold 5.0): Lengthens the volatility window and raises the allowance and threshold, so only larger and more persistent drifts confirm a trend change and trends hold through deeper pullbacks. Suited to position trading on daily and weekly charts."
+tooltip_volatility   = "The span of the exponentially weighted volatility estimate that standardizes every bar's price change, so evidence is measured in volatility units on any market. Shorter spans adjust the scale quickly when volatility shifts. Longer spans hold a steadier scale, so a sudden expansion in volatility registers as larger standardized moves until the estimate adapts."
+tooltip_allowance    = "The reference drift, in volatility units, subtracted from every standardized move before it is accumulated. Moves smaller than the allowance drain a cumulative sum rather than build it, so the allowance sets the smallest persistent drift the engine treats as directional. Higher values filter out slow drifts and respond to stronger moves. Lower values let gradual drifts build evidence over time."
+tooltip_threshold    = "The decision interval, in volatility units, that the opposing cumulative sum must exceed on a closed bar to confirm a trend change. Higher values require more accumulated evidence and produce fewer, later trend changes. Lower values confirm sooner and produce more trend changes."
+tooltip_source       = "The price series the engine evaluates. Each bar's change in this series is scaled by recent volatility before it enters the cumulative sums. Close measures settled bar values, while averaged sources such as HL2 or HLC3 soften the effect of individual closing prints."
+
+tooltip_range        = "Enable/disable range (sideways) detection. A range is confirmed on closed bars when the net standardized drift over the Range Window stays below the Range Entry Level for the set number of Confirmation Bars. While in a range, the trend boundary is hidden and the range high/low channel is shown instead."
+tooltip_rangelen     = "Number of bars used to measure net drift: the sum of volatility-standardized changes divided by the square root of the window, i.e. a z-score of directional movement. Longer windows detect slower, wider ranges."
+tooltip_rangeenter   = "Absolute drift z-score below which the market is treated as directionless. Higher values mark ranges more often, lower values only flag very flat markets."
+tooltip_rangeexit    = "Absolute drift z-score, in the direction of the prevailing trend, that ends the range and resumes the trend. A confirmed CUSUM trend change in either direction also ends the range. Kept above the Entry Level to avoid flickering."
+tooltip_rangeconf    = "Consecutive closed bars the drift must stay below the Entry Level before a range is confirmed."
+
+tooltip_color_preset = "Pre-configured color schemes for different chart themes and visual preferences. Classic uses traditional green and red. Aqua provides ocean-inspired blue and orange. Cosmic offers futuristic cyan and purple. Cyber features cool cyan and warm orange contrast. Neon delivers high-contrast yellow and magenta for maximum visibility. Custom uses the Bullish and Bearish colors set below."
+tooltip_bullish      = "Color applied to the boundary line, boundary glow, evidence zone, trend change points, price bars, and background while the trend is bullish. Only used when Color Preset is set to Custom."
+tooltip_bearish      = "Color applied to the boundary line, boundary glow, evidence zone, trend change points, price bars, and background while the trend is bearish. Only used when Color Preset is set to Custom."
+tooltip_rangecol     = "Color of the range channel, range start points, and bar/background coloring while the market is in a range. Used with every Color Preset."
+tooltip_showrange    = "Enable/disable the range high/low channel and its fill while a range is active."
+tooltip_glow         = "Enable/disable the soft glow around the boundary line, which helps the active boundary stand out against price. Disable for a thinner line that keeps the focus on price action."
+tooltip_zone         = "Enable/disable the shading between price and the CUSUM boundary. The zone deepens as evidence for a reversal accumulates and fades as the prevailing trend resumes. Hidden while in a range."
+tooltip_points       = "Enable/disable the glowing points that mark confirmed trend changes and range starts."
+tooltip_barcolor     = "Enable/disable bar coloring based on the current regime (bullish, bearish or range)."
+tooltip_bartrans     = "Transparency of the bar coloring overlay. Only applies when Enable Bar Coloring is turned on."
+tooltip_bgcolor      = "Enable/disable background coloring based on the current regime (bullish, bearish or range)."
+tooltip_bgtrans      = "Transparency of the background coloring. Only applies when Enable Background Coloring is turned on."
+
+presetMode   = input.string("Default", "Preset Configuration", group = cusum_settings, options = ["Default", "Fast Response", "Smooth Trend"], tooltip = tooltip_preset + "\n\n" + tooltip_preset_det)
+volLenIn     = input.int(20, "Volatility Length", group = cusum_settings, minval = 2, tooltip = tooltip_volatility)
+allowanceIn  = input.float(0.2, "Drift Allowance", group = cusum_settings, minval = 0.0, step = 0.05, tooltip = tooltip_allowance)
+thresholdIn  = input.float(3.5, "Decision Threshold", group = cusum_settings, minval = 0.5, step = 0.25, tooltip = tooltip_threshold)
+src          = input.source(close, "Source", group = cusum_settings, tooltip = tooltip_source)
+
+useRange     = input.bool(true, "Detect Range", group = range_settings, tooltip = tooltip_range)
+rangeLen     = input.int(30, "Range Window", group = range_settings, minval = 5, tooltip = tooltip_rangelen)
+rangeEnter   = input.float(0.8, "Range Entry Level", group = range_settings, minval = 0.1, step = 0.1, tooltip = tooltip_rangeenter)
+rangeExit    = input.float(1.6, "Range Exit Level", group = range_settings, minval = 0.2, step = 0.1, tooltip = tooltip_rangeexit)
+rangeConfirm = input.int(5, "Range Confirmation Bars", group = range_settings, minval = 1, tooltip = tooltip_rangeconf)
+
+colorPreset  = input.string("Custom", "Color Preset", group = visual_settings, options = ["Custom", "Classic", "Aqua", "Cosmic", "Cyber", "Neon"], tooltip = tooltip_color_preset)
+bullCustom   = input.color(#00ffaa, "Bullish Color", group = visual_settings, tooltip = tooltip_bullish)
+bearCustom   = input.color(#ff0000, "Bearish Color", group = visual_settings, tooltip = tooltip_bearish)
+rangeCol     = input.color(#9e9e9e, "Range Color", group = visual_settings, tooltip = tooltip_rangecol)
+showRange    = input.bool(true, "Show Range Channel", group = visual_settings, tooltip = tooltip_showrange)
+showGlow     = input.bool(true, "Show Boundary Glow", group = visual_settings, tooltip = tooltip_glow)
+showZone     = input.bool(true, "Show Evidence Zone", group = visual_settings, tooltip = tooltip_zone)
+showPoints   = input.bool(true, "Show Trend Change Points", group = visual_settings, tooltip = tooltip_points)
+colorBars    = input.bool(false, "Enable Bar Coloring", group = visual_settings, tooltip = tooltip_barcolor)
+barTrans     = input.int(0, "Bar Color Transparency", group = visual_settings, minval = 0, maxval = 100, tooltip = tooltip_bartrans)
+colorBg      = input.bool(false, "Enable Background Coloring", group = visual_settings, tooltip = tooltip_bgcolor)
+bgTrans      = input.int(90, "Background Color Transparency", group = visual_settings, minval = 0, maxval = 100, tooltip = tooltip_bgtrans)
+
+//              ╔════════════════════════════════╗              //
+//              ║      PRESET CONFIGURATION      ║              //
+//              ╚════════════════════════════════╝              //
+
+int volLen = switch presetMode
+    "Fast Response" => 14
+    "Smooth Trend" => 40
+    => volLenIn
+
+float allowance = switch presetMode
+    "Fast Response" => 0.15
+    "Smooth Trend" => 0.3
+    => allowanceIn
+
+float threshold = switch presetMode
+    "Fast Response" => 2.5
+    "Smooth Trend" => 5.0
+    => thresholdIn
+
+float rangeExitLvl = math.max(rangeExit, rangeEnter + 0.1)
+
+//              ╔════════════════════════════════╗              //
+//              ║       CUSUM DRIFT ENGINE       ║              //
+//              ╚════════════════════════════════╝              //
+
+var float ewVariance = na
+var int sampleCount  = 0
+var float upperSum   = 0.0
+var float lowerSum   = 0.0
+var int signalState  = 0
+
+float priceChange  = src - src[1]
+float priorSigma   = sampleCount >= volLen ? math.sqrt(ewVariance) : na
+float standardized = na
+
+if not na(priceChange) and not na(priorSigma) and priorSigma > 0
+    standardized := priceChange / priorSigma
+    upperSum     := math.max(0.0, upperSum + standardized - allowance)
+    lowerSum     := math.max(0.0, lowerSum - standardized - allowance)
+
+if not na(priceChange)
+    sampleCount += 1
+    float alpha   = math.max(2.0 / (volLen + 1), 1.0 / sampleCount)
+    float squared = priceChange * priceChange
+    ewVariance := na(ewVariance) ? squared : ewVariance + alpha * (squared - ewVariance)
+
+float sigma = sampleCount >= volLen ? math.sqrt(ewVariance) : na
+
+//              ╔════════════════════════════════╗              //
+//              ║       RANGE DRIFT MEASURE      ║              //
+//              ╚════════════════════════════════╝              //
+
+// Net standardized drift over the window as a z-score (~0 when price goes nowhere)
+float driftZ   = math.sum(standardized, rangeLen) / math.sqrt(rangeLen)
+float windowHi = ta.highest(high, rangeLen)
+float windowLo = ta.lowest(low, rangeLen)
+
+var bool inRange  = false
+var int calmCount = 0
+var float rangeHi = na
+var float rangeLo = na
+
+//              ╔════════════════════════════════╗              //
+//              ║      STATE UPDATE (CLOSED)     ║              //
+//              ╚════════════════════════════════╝              //
+
+bool cusumFlip = false
+
+if barstate.isconfirmed
+    if signalState >= 0 and lowerSum > threshold
+        signalState := -1
+        upperSum    := 0.0
+        lowerSum    := 0.0
+        cusumFlip   := true
+    else if signalState <= 0 and upperSum > threshold
+        signalState := 1
+        upperSum    := 0.0
+        lowerSum    := 0.0
+        cusumFlip   := true
+
+    if useRange
+        bool calm = not na(driftZ) and math.abs(driftZ) < rangeEnter
+        calmCount := cusumFlip ? 0 : calm ? calmCount + 1 : 0
+
+        if inRange
+            bool breakWithTrend = (signalState == 1 and driftZ > rangeExitLvl) or (signalState == -1 and driftZ < -rangeExitLvl)
+            if cusumFlip or breakWithTrend
+                inRange := false
+            else
+                rangeHi := math.max(rangeHi, high)
+                rangeLo := math.min(rangeLo, low)
+        else if calmCount >= rangeConfirm
+            inRange := true
+            rangeHi := windowHi
+            rangeLo := windowLo
+    else
+        inRange := false
+
+int prevState  = nz(signalState[1])
+bool prevRange = inRange[1]
+
+float boundary = na
+if signalState == 1
+    boundary := src - sigma * (threshold + allowance - lowerSum)
+else if signalState == -1
+    boundary := src + sigma * (threshold + allowance - upperSum)
+
+//              ╔════════════════════════════════╗              //
+//              ║          SIGNAL ENGINE         ║              //
+//              ╚════════════════════════════════╝              //
+
+bool turnedBull    = signalState == 1 and prevState != 1
+bool turnedBear    = signalState == -1 and prevState != -1
+bool signalChanged = turnedBull or turnedBear
+bool rangeStarted  = inRange and not prevRange
+bool rangeEnded    = not inRange and prevRange
+
+//              ╔════════════════════════════════╗              //
+//              ║          VISUALIZATION         ║              //
+//              ╚════════════════════════════════╝              //
+
+[bullCol, bearCol] = switch colorPreset
+    "Classic" => [#00ff00, #ff0000]
+    "Aqua" => [#00d4ff, #ff8c00]
+    "Cosmic" => [#49ffce, #9932cc]
+    "Cyber" => [#00cccc, #ff6600]
+    "Neon" => [#ffff00, #ff00ff]
+    => [bullCustom, bearCustom]
+
+color signalColor = signalState == 1 ? bullCol : signalState == -1 ? bearCol : chart.fg_color
+color regimeColor = inRange ? rangeCol : signalColor
+bool sameTrend    = signalState == prevState
+float trendLine   = inRange ? na : boundary
+float evidence    = signalState == 1 ? lowerSum / threshold : signalState == -1 ? upperSum / threshold : 0.0
+float zoneTransp  = 92.0 - 32.0 * math.min(evidence, 1.0)
+color zoneColor   = showZone and sameTrend and not inRange ? color.new(signalColor, zoneTransp) : na
+
+// Trend boundary (hidden during range)
+plot(showGlow ? trendLine : na, "Boundary Halo", sameTrend ? color.new(signalColor, 85) : na, 8, plot.style_linebr, editable = false, display = display.pane)
+plot(showGlow ? trendLine : na, "Boundary Glow", sameTrend ? color.new(signalColor, 65) : na, 4, plot.style_linebr, editable = false, display = display.pane)
+boundaryPlot = plot(trendLine, "CUSUM Boundary", sameTrend ? signalColor : na, 2, plot.style_linebr, display = display.pane)
+plot(trendLine, "Boundary Level", signalColor, editable = false, display = display.all - display.pane)
+pricePlot    = plot(src, "Price Reference", display = display.none, editable = false)
+fill(boundaryPlot, pricePlot, color = zoneColor, title = "Evidence Zone")
+
+// Range channel
+float rangeTop = showRange and inRange ? rangeHi : na
+float rangeBot = showRange and inRange ? rangeLo : na
+float rangeMid = showRange and inRange ? (rangeHi + rangeLo) / 2 : na
+topPlot = plot(rangeTop, "Range High", color.new(rangeCol, 10), 2, plot.style_linebr, display = display.pane)
+botPlot = plot(rangeBot, "Range Low", color.new(rangeCol, 10), 2, plot.style_linebr, display = display.pane)
+plot(rangeMid, "Range Mid", color.new(rangeCol, 60), 1, plot.style_linebr, display = display.pane)
+fill(topPlot, botPlot, color = color.new(rangeCol, 90), title = "Range Zone")
+
+// Trend change points
+plot(showPoints and signalChanged ? boundary : na, "Trend Change Halo", color.new(signalColor, 80), 14, plot.style_circles, editable = false, display = display.pane)
+plot(showPoints and signalChanged ? boundary : na, "Trend Change Point", signalColor, 8, plot.style_circles, editable = false, display = display.pane)
+plot(showPoints and signalChanged ? boundary : na, "Trend Change Center", chart.bg_color, 4, plot.style_circles, editable = false, display = display.pane)
+
+// Range start points
+float rangeStartLvl = showPoints and rangeStarted ? (rangeHi + rangeLo) / 2 : na
+plot(rangeStartLvl, "Range Start Halo", color.new(rangeCol, 80), 14, plot.style_circles, editable = false, display = display.pane)
+plot(rangeStartLvl, "Range Start Point", rangeCol, 8, plot.style_circles, editable = false, display = display.pane)
+
+// Tuning helper
+plot(driftZ, "Drift Z-Score", display = display.data_window)
+
+barcolor(colorBars and (inRange or signalState != 0) ? color.new(regimeColor, barTrans) : na, title = "Regime Bar Color")
+bgcolor(colorBg and (inRange or signalState != 0) ? color.new(regimeColor, bgTrans) : na, title = "Regime Background Color")
+
+//              ╔════════════════════════════════╗              //
+//              ║             ALERTS             ║              //
+//              ╚════════════════════════════════╝              //
+
+alertcondition(turnedBull, title = "Bullish Trend Signal", message = "CUSUM Drift Trend: BULLISH trend confirmed on {{exchange}}:{{ticker}} - {{interval}}")
+alertcondition(turnedBear, title = "Bearish Trend Signal", message = "CUSUM Drift Trend: BEARISH trend confirmed on {{exchange}}:{{ticker}} - {{interval}}")
+alertcondition(signalChanged, title = "Any Trend Change", message = "CUSUM Drift Trend: Trend signal changed on {{exchange}}:{{ticker}} - {{interval}}")
+alertcondition(rangeStarted, title = "Range Started", message = "CUSUM Drift Trend: RANGE (sideways) detected on {{exchange}}:{{ticker}} - {{interval}}")
+alertcondition(rangeEnded, title = "Range Ended", message = "CUSUM Drift Trend: range ended on {{exchange}}:{{ticker}} - {{interval}}")

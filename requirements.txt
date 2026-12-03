@@ -1,0 +1,11 @@
+# Сервер (сборщик, БД, веб-интерфейс, API, робот)
+asyncpg>=0.30
+aiohttp>=3.10
+pandas>=2.2
+pyarrow>=17
+python-dateutil>=2.8
+# T-Invest SDK из приложенной папки invest-python-master (лежит в vendor/).
+# Альтернатива: pip install t-tech-investments --index-url https://opensource.tbank.ru/api/v4/projects/238/packages/pypi/simple
+./vendor/invest-python
+# Тесты
+pytest>=8
